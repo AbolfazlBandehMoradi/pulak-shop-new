@@ -12,6 +12,7 @@ interface CartSummaryProps {
   cart: Cart;
   languageCode: string;
   onCheckout?: () => void;
+  checkoutDisabled: boolean;
 }
 
 interface SummaryLineProps {
@@ -43,7 +44,7 @@ function SummaryLine({ label, value, highlight = false }: SummaryLineProps) {
   );
 }
 
-export function CartSummary({ cart, languageCode, onCheckout }: CartSummaryProps) {
+export function CartSummary({ cart, languageCode, onCheckout, checkoutDisabled }: CartSummaryProps) {
   const dir = useLangStore((s) => s.dir);
   const { t } = useTranslation();
   const isRTL = dir === 'rtl';
@@ -127,6 +128,7 @@ export function CartSummary({ cart, languageCode, onCheckout }: CartSummaryProps
 
           <Button
             onClick={onCheckout}
+            disabled={checkoutDisabled}
             className="h-12 w-full gap-2 rounded-lg bg-first text-base font-s-bold text-white hover:bg-first-600"
             size="lg"
           >

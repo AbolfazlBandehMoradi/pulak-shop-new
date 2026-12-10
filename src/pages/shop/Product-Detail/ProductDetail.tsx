@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useLocation, useParams } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { ChevronLeft } from 'lucide-react';
@@ -27,6 +27,10 @@ import { ProductOfferBanner } from './sections/ProductOfferBanner';
 import { MediaFile, ProductImage } from '@/utils/shopApi';
 import { createProductSeoMeta } from '@/seo/contentSeo';
 import { useSeoMeta } from '@/seo/useSeoMeta';
+import useCart from '@/hooks/cart/useCart';
+import { useCartActions } from '@/hooks/cart/useCartActions';
+import { cartQuantities, stockIssue, stockKey } from '@/utils/cartInventory';
+import { ProductAvailability, ProductVariantPicker, type PurchaseControls } from './sections/ProductPurchaseOptions';
 
 export default function ProductDetail() {
   const { slug } = useParams();
@@ -41,24 +45,65 @@ export default function ProductDetail() {
     product,
     loading,
     error,
-    selectedVariant,
-    setSelectedVariant,
+    variant,
     currentPrice,
-    currentInventory,
-    isInStock,
+    limit,
+    hasVariants,
+    stockLoading,
+    stockFailed,
+    retryStock,
+    picker,
   } = useProductDetails(slug, lang);
 
-  const productId = product?.id;
+  const selectedVariant = variant?.id ?? null;
+  const cart = useCartStore((store) => store.cart);
+  const cartQuery = useCart();
+  const actions = useCartActions();
+  const target = product && (!hasVariants || variant) ? {
+    productId: product.id,
+    productSlug: product.slug,
+    variantId: variant?.id,
+  } : null;
+  const cartItem = target && cart ? cart.items.find((line) => stockKey(line) === stockKey(target)) : undefined;
+  const quantity = target && cart ? cartQuantities(cart.items).get(stockKey(target)) ?? 0 : 0;
+  const issue = stockIssue(limit, quantity + 1);
+  const isInStock = limit !== null && limit > 0;
+  const busy = actions.isWriting;
+  const canIncrease = Boolean(target && cart && cartQuery.isSuccess && !cartQuery.isFetching &&
+    !issue && currentPrice && !busy);
+  let message = '';
+  if (stockLoading || cartQuery.isPending) message = 'stock.checking';
+  else if (cartQuery.isError) message = 'stock.cartUnverified';
+  else if (stockFailed) message = 'stock.unverified';
+  else if (hasVariants && !variant) {
+    message = picker.invalid ? 'stock.invalidVariant' : 'stock.chooseOptions';
+  } else if (issue) message = `stock.${issue}`;
+  else if (!currentPrice) message = 'stock.priceUnverified';
+  else if (limit != null && Number.isFinite(limit)) message = 'stock.availableQuantity';
+  else if (isInStock) message = 'stock.available';
 
-  const cartItem = useCartStore((store) => {
-    if (!productId) return undefined;
-    return store.getItemByProduct(productId, selectedVariant ?? undefined);
-  });
-
-  const singleVariantInCart = useCartStore((store) => {
-    if (!productId) return null;
-    return store.getSingleVariantInCart(productId);
-  });
+  const retry = () => {
+    void Promise.all([retryStock(), cartQuery.refetch()]);
+  };
+  const purchase: PurchaseControls = {
+    cartItem,
+    busy,
+    canIncrease,
+    add: () => {
+      if (!canIncrease || !target || cartItem) return;
+      void actions.add({ ...target, hasVariants, selection: picker.selection })
+        .then((added) => { if (added) setShowSuccessAnimation(true); });
+    },
+    increase: () => { if (canIncrease && cartItem) void actions.change(cartItem, 1); },
+    decrease: () => { if (cartItem) void actions.change(cartItem, -1); },
+    remove: () => { if (cartItem) void actions.remove(cartItem); },
+    options: hasVariants && <ProductVariantPicker picker={picker} disabled={busy || stockFailed} sku={variant?.sku} />,
+    availability: message && <ProductAvailability message={message} lang={lang} busy={busy || cartQuery.isFetching}
+      quantity={limit ?? undefined} retry={
+        ['stock.cartUnverified', 'stock.unverified', 'stock.priceUnverified', 'stock.invalidVariant'].includes(message)
+          ? retry : undefined
+      } />,
+  };
 
   function normalizeGalleryImage(
     image: MediaFile | ProductImage | null | undefined,
@@ -84,19 +129,6 @@ export default function ProductDetail() {
     [product?.images],
   );
 
-  useEffect(() => {
-    if (!product?.variants?.length) return;
-    if (selectedVariant !== null) return;
-    if (singleVariantInCart === null) return;
-
-    const hasActiveCartVariant = product.variants.some(
-      (variant) => variant.id === singleVariantInCart && variant.isActive,
-    );
-    if (hasActiveCartVariant) {
-      setSelectedVariant(singleVariantInCart);
-    }
-  }, [product, selectedVariant, setSelectedVariant, singleVariantInCart]);
-
   const translation = useMemo(() => {
     if (!product) return null;
     return product.translation ?? product.translations?.[0];
@@ -106,7 +138,7 @@ export default function ProductDetail() {
   const saleOffer = useMemo(
     () =>
       resolveProductSaleOffer({
-        product,
+        product: selectedVariant === null ? product : null,
         currentPrice,
         selectedVariant,
         languageCode: lang,
@@ -147,8 +179,6 @@ export default function ProductDetail() {
             />
           </div>
           <div className="grid w-full grid-cols-2 gap-2 sm:max-w-xs lg:w-30">
-            {/* <AddToWishlistButton productId={productId ? String(productId) : ''} /> */}
-            {/* <CompareButton productId={productId ? String(productId) : ''} /> */}
             <CopyLinkButton url={currentUrl} />
             <ShareLinkButton url={currentUrl} title={translation?.name || ''} />
           </div>
@@ -186,8 +216,9 @@ export default function ProductDetail() {
                   transition={{ duration: 0.5, delay: 0.1 }}
                 >
                   <ProductGallery
+                    key={variant?.image?.filePath || product.slug}
                     images={galleryImages}
-                    mainImage={product.mainImage}
+                    mainImage={variant?.image?.filePath ? variant.image : product.mainImage}
                     productName={translation?.name}
                     loading={loading}
                     lang={lang}
@@ -218,12 +249,8 @@ export default function ProductDetail() {
                     product={product}
                     loading={loading}
                     selectedVariant={selectedVariant}
-                    onVariantChange={setSelectedVariant}
-                    showAnimationOnAdd={setShowSuccessAnimation}
-                    cartItem={cartItem}
+                    purchase={purchase}
                     currentPrice={currentPrice}
-                    currentInventory={currentInventory}
-                    isInStock={isInStock}
                     languageCode={lang}
                   />
                 </motion.section>
@@ -273,17 +300,13 @@ export default function ProductDetail() {
         </div>
       </div>
 
-      {product && currentPrice && (
+      {product && (
         <MobileStickyBar
           product={product}
-          cartItem={cartItem}
+          purchase={purchase}
           currentPrice={currentPrice}
-          currentInventory={currentInventory}
-          isInStock={isInStock}
           languageCode={lang}
-          showAnimationOnAdd={setShowSuccessAnimation}
           selectedVariant={selectedVariant}
-          setSelectedVariant={setSelectedVariant}
         />
       )}
 

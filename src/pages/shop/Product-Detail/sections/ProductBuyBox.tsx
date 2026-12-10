@@ -5,7 +5,6 @@ import {
   Truck,
   Minus,
   Plus,
-  AlertCircle,
   Store,
   Award,
   Trash2,
@@ -18,33 +17,20 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/utils/cn';
 import { useTranslation } from '@/i18n/useTranslation';
 import { toPersianNumbers } from '@/utils/numberFormat';
-import type { ProductDetail, ProductPrice, ProductInventory } from '@/utils/shopApi';
-import useAddToCart from '@/hooks/cart/useAddToCart';
-import useRemoveCartItem from '@/hooks/cart/useRemoveCartItem';
-import useDebouncedCartUpdate from '@/hooks/cart/useDebouncedCartUpdate';
-import { useEffect, useRef, useState } from 'react';
-import useCartStore from '@/stores/cartStore';
+import type { ProductDetail, ProductPrice } from '@/utils/shopApi';
 import { useLangStore } from '@/stores/languageStore';
 import { Link } from 'react-router-dom';
 import { useLocalizedPath } from '@/hooks/useLocalizedPath';
 import RemainingTime from '@/components/ui/RemainingTime';
 import { resolveProductSaleOffer } from '@/utils/productOffer';
+import type { PurchaseControls } from './ProductPurchaseOptions';
 
 interface ProductBuyBoxProps {
   product?: ProductDetail | null;
-  cartItem:
-    | {
-        id: number;
-        quantity: number;
-      }
-    | undefined;
+  purchase: PurchaseControls;
   loading?: boolean;
   selectedVariant: number | null;
-  onVariantChange: (variantId: number | null) => void;
-  showAnimationOnAdd: (arg: boolean) => void;
   currentPrice: ProductPrice | null;
-  currentInventory: ProductInventory | null;
-  isInStock: boolean;
   languageCode: string;
   className?: string;
   children?: React.ReactNode; // <--- این خط رو اضافه کن
@@ -55,12 +41,8 @@ export function ProductBuyBox({
   product,
   loading,
   selectedVariant,
-  onVariantChange,
   currentPrice,
-  currentInventory,
-  cartItem,
-  isInStock,
-  showAnimationOnAdd,
+  purchase,
   languageCode,
   className,
   isCompact = false,
@@ -72,28 +54,10 @@ export function ProductBuyBox({
   const isPersian = languageCode === 'fa';
   const localizedPath = useLocalizedPath();
 
-  const [localQuantity, setLocalQuantity] = useState(cartItem?.quantity || 1);
-  const serverQuantityRef = useRef<number | null>(null);
-  const { updateItemQuantityLocal } = useCartStore();
-
-  useEffect(() => {
-    if (cartItem) {
-      setLocalQuantity(cartItem.quantity);
-      serverQuantityRef.current = cartItem.quantity;
-    }
-  }, [cartItem?.id, cartItem?.quantity]);
-  const addToCart = useAddToCart({ onSuccess: () => showAnimationOnAdd(true) });
-  const { updateCartDebounced, isPending } = useDebouncedCartUpdate();
-  const removeCartItem = useRemoveCartItem();
-  const activeVariants = product?.variants?.filter((v) => v.isActive) || [];
-  const hasSelectableVariants = activeVariants.length > 0;
-  const isVariantMissing = hasSelectableVariants && selectedVariant === null;
-  const maxAvailableQuantity = currentInventory?.allowBackorders
-    ? Number.POSITIVE_INFINITY
-    : Math.max(currentInventory?.availableQuantity ?? Number.POSITIVE_INFINITY, 0);
-  const canIncreaseQuantity = cartItem ? localQuantity < maxAvailableQuantity : false;
+  const { cartItem, busy, canIncrease, options, availability } = purchase;
+  const localQuantity = cartItem?.quantity;
   const saleOffer = resolveProductSaleOffer({
-    product,
+    product: selectedVariant === null ? product : null,
     currentPrice,
     selectedVariant,
     languageCode,
@@ -102,40 +66,6 @@ export function ProductBuyBox({
   const showSalePrice = saleOffer.showSalePrice;
   const discountPercent = saleOffer.discountPercent;
 
-  const handleQuantityUpdate = (nextQuantity: number) => {
-    if (!cartItem) return;
-    const safeQuantity = Math.max(1, Math.min(nextQuantity, maxAvailableQuantity));
-
-    updateItemQuantityLocal(cartItem.id, safeQuantity);
-    updateCartDebounced(cartItem.id, safeQuantity, () => {
-      const fallbackQuantity = serverQuantityRef.current ?? 1;
-      setLocalQuantity(fallbackQuantity);
-      updateItemQuantityLocal(cartItem.id, fallbackQuantity);
-    });
-  };
-
-  const handleDecrease = () => {
-    if (!cartItem || isPending) return;
-
-    setLocalQuantity((previousQuantity) => {
-      const nextQuantity = Math.max(previousQuantity - 1, 1);
-      handleQuantityUpdate(nextQuantity);
-      return nextQuantity;
-    });
-  };
-
-  const handleIncrease = () => {
-    if (!cartItem || isPending) return;
-
-    setLocalQuantity((previousQuantity) => {
-      if (previousQuantity >= maxAvailableQuantity) {
-        return previousQuantity;
-      }
-      const nextQuantity = previousQuantity + 1;
-      handleQuantityUpdate(nextQuantity);
-      return nextQuantity;
-    });
-  };
   if (loading || !product) {
     return (
       <div className="lg:sticky lg:top-4 lg:self-start">
@@ -257,60 +187,14 @@ export function ProductBuyBox({
                 </div>
               </div>
 
-              {currentInventory &&
-                currentInventory.availableQuantity > 0 &&
-                currentInventory.availableQuantity <= 5 && (
-                  <div className="flex items-center justify-center gap-2 text-red-500 dark:text-red-100 bg-red-100 dark:bg-red-500 p-2 rounded-lg">
-                    <AlertCircle className="h-4 w-4" />
-                    <span className="text-xs ">
-                      {t('product.lowStock') || 'Only'}{' '}
-                      <span className="font-f-bold">{currentInventory.availableQuantity} </span>
-                      {t('product.itemsLeft') || 'items left in stock'}
-                    </span>
-                  </div>
-                )}
-              {(!currentInventory || currentInventory.availableQuantity === 0) && (
-                <div className="flex items-center justify-center gap-2 text-white bg-red-500 p-3 rounded-lg">
-                  <AlertCircle className="h-4 w-4" />
-                  <span className="text-sm">
-                    {t('product.outOfStock') || 'This product is out of stock'}
-                  </span>
-                </div>
-              )}
+              {availability}
             </div>
           </>
         )}
 
-        {currentInventory && currentInventory.availableQuantity > 0 && (
-          <div>
-            {activeVariants.length > 0 && (
-              <div>
-                <label className="block text-sm font-medium mb-1.5">
-                  {t('product.selectVariant') || 'Select Variant'}
-                </label>
-                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-                  {activeVariants.map((variant) => (
-                    <motion.button
-                      key={variant.id}
-                      onClick={() => onVariantChange(variant.id)}
-                      className={cn(
-                        'min-w-0 rounded-md bg-color-for-layer-on-body p-2 text-start transition-all',
-                        selectedVariant === variant.id ? 'border-3 border-first ' : '',
-                      )}
-                      whileHover={{ scale: 1.02 }}
-                      whileTap={{ scale: 0.98 }}
-                    >
-                      <div className="min-w-0 truncate text-xs font-medium first-text-color">
-                        {variant.name}
-                      </div>
-                      <div className="min-w-0 truncate text-xs first-text-color-for-paragraph-low">
-                        {variant.name}
-                      </div>
-                    </motion.button>
-                  ))}
-                </div>
-              </div>
-            )}
+        <div>
+            {options}
+            {isCompact && availability}
             {currentPrice && (
               <div className={cn('', isRTL && 'text-right')}>
                 {showSalePrice && saleOffer.salePrice && saleOffer.regularPrice ? (
@@ -341,7 +225,7 @@ export function ProductBuyBox({
                       </span>
                       <span className={cn('flex items-center', isRTL && '')}>
                         <span className="relative text-2xl font-s-sbold first-text-color">
-                          <PriceDisplay amount={saleOffer.salePrice} languageCode={languageCode} />
+                          <PriceDisplay amount={selectedVariant === null ? saleOffer.salePrice : currentPrice.displayPrice} languageCode={languageCode} />
                         </span>
                       </span>
                     </div>
@@ -350,7 +234,7 @@ export function ProductBuyBox({
                         <p className="mb-2 text-xs font-s-medium first-text-color-for-paragraph-low">
                           {t('product.offerEndsIn') || 'Offer ends in'}
                         </p>
-                        <RemainingTime expireDate={saleEndDate} compact />
+                        <RemainingTime expireDate={saleEndDate} />
                       </div>
                     )}
                     <div>
@@ -385,7 +269,7 @@ export function ProductBuyBox({
                 ) : (
                   <span className={cn('flex items-center my-2', isRTL && '')}>
                     <span className="text-2xl first-text-color relative font-s-sbold">
-                      <PriceDisplay amount={currentPrice.price} languageCode={languageCode} />
+                      <PriceDisplay amount={selectedVariant === null ? currentPrice.price : currentPrice.displayPrice} languageCode={languageCode} />
                     </span>
                   </span>
                 )}
@@ -404,8 +288,9 @@ export function ProductBuyBox({
                       <Button
                         variant="ghost"
                         size="icon"
-                        onClick={() => removeCartItem.mutate(cartItem!.id)}
-                        disabled={removeCartItem.isPending || isPending}
+                        onClick={purchase.remove}
+                        aria-label={t('stock.remove')}
+                        disabled={busy}
                         className="text-white w-full "
                       >
                         <Trash2 className="h-4 w-4" />
@@ -417,8 +302,9 @@ export function ProductBuyBox({
                         variant="ghost"
                         size="icon"
                         className="w-full text-white"
-                        onClick={handleDecrease}
-                        disabled={isPending}
+                        onClick={purchase.decrease}
+                        aria-label={t('stock.decrease')}
+                        disabled={busy}
                       >
                         <Minus className="h-4 w-4" />
                       </Button>
@@ -426,7 +312,7 @@ export function ProductBuyBox({
                   )}
                   <div className="w-36/96 flex items-center justify-center">
                     <span className="font-f-bold text-white">
-                      {isPersian ? toPersianNumbers(localQuantity) : localQuantity}
+                      {isPersian ? toPersianNumbers(cartItem.quantity) : cartItem.quantity}
                     </span>
                   </div>
                   <div className="w-36/96">
@@ -434,8 +320,9 @@ export function ProductBuyBox({
                       variant="ghost"
                       className="w-full text-white"
                       size="icon"
-                      onClick={handleIncrease}
-                      disabled={isPending || !canIncreaseQuantity}
+                      onClick={purchase.increase}
+                      aria-label={t('stock.increase')}
+                      disabled={!canIncrease}
                     >
                       <Plus className="h-4 w-4" />
                     </Button>
@@ -461,29 +348,15 @@ export function ProductBuyBox({
                 <Button
                   size="lg"
                   className="w-full text-white font-s-bold text-lg gap-2 bg-secound"
-                  disabled={
-                    !isInStock ||
-                    isVariantMissing ||
-                    addToCart.isPending ||
-                    removeCartItem.isPending
-                  }
-                  onClick={() => {
-                    addToCart.mutate({
-                      productId: product.id,
-                      variantId: selectedVariant ?? undefined,
-                      quantity: 1,
-                    });
-                  }}
+                  disabled={!canIncrease}
+                  onClick={purchase.add}
                 >
-                  {isVariantMissing
-                    ? t('product.selectVariant') || 'Select Variant'
-                    : t('product.addToCart') || 'Add to Cart'}
+                  {t('product.addToCart') || 'Add to Cart'}
                   <ShoppingCart className={cn('h-5 w-5', isRTL ? 'ml-2' : 'mr-2')} />
                 </Button>
               </motion.div>
             )}
-          </div>
-        )}
+        </div>
         {children}
       </motion.div>
     </div>

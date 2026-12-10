@@ -1,5 +1,6 @@
 import { AnimatePresence, motion } from 'framer-motion';
-import { ReactNode } from 'react';
+import { useId, useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { usePageScrollLock } from '@/hooks/usePageScrollLock';
 
 interface ModalButton {
@@ -12,6 +13,7 @@ interface ModalButton {
 interface AppModalProps {
   isOpen: boolean;
   onClose: () => void;
+  returnFocus?: HTMLElement | null;
 
   icon?: ReactNode;
   title?: ReactNode;
@@ -23,14 +25,47 @@ interface AppModalProps {
 export function AppModal({
   isOpen,
   onClose,
+  returnFocus,
   icon,
   title,
   description,
   buttons = [],
 }: AppModalProps) {
   usePageScrollLock(isOpen);
+  const dialog = useRef<HTMLDivElement>(null);
+  const titleId = useId();
+  const descriptionId = useId();
 
-  return (
+  useLayoutEffect(() => {
+    if (!isOpen) return;
+    const opener = returnFocus ?? document.activeElement;
+    (dialog.current?.querySelector('button') ?? dialog.current)?.focus();
+    return () => {
+      requestAnimationFrame(() => {
+        if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true });
+      });
+    };
+  }, [isOpen, returnFocus]);
+
+  function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
+    }
+    if (event.key !== 'Tab') return;
+    const buttons = event.currentTarget.querySelectorAll('button:not(:disabled)');
+    const first = buttons.item(0) as HTMLButtonElement | null;
+    const last = buttons.item(buttons.length - 1) as HTMLButtonElement | null;
+    const boundary = event.shiftKey ? first : last;
+    if (!boundary || document.activeElement === boundary || document.activeElement === event.currentTarget) {
+      event.preventDefault();
+      (event.shiftKey ? last : first)?.focus();
+    }
+  }
+
+  if (typeof document === 'undefined') return null;
+  return createPortal(
     <AnimatePresence>
       {isOpen && (
         <motion.div
@@ -41,6 +76,13 @@ export function AppModal({
           onClick={onClose}
         >
           <motion.div
+            ref={dialog}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby={title ? titleId : undefined}
+            aria-describedby={description ? descriptionId : undefined}
+            tabIndex={-1}
+            onKeyDown={handleKeyDown}
             className="mx-4 w-full max-w-sm rounded-2xl bg-white p-8 text-center shadow-2xl dark:bg-gray-800"
             initial={{ scale: 0.6, opacity: 0 }}
             animate={{ scale: 1, opacity: 1 }}
@@ -53,11 +95,11 @@ export function AppModal({
 
             {/* TITLE */}
             {title && (
-              <h3 className="mb-2 text-2xl font-bold text-gray-900 dark:text-white">{title}</h3>
+              <h3 id={titleId} className="mb-2 text-2xl font-bold text-gray-900 dark:text-white">{title}</h3>
             )}
 
             {/* DESCRIPTION */}
-            {description && <p className="mb-6 text-gray-600 dark:text-gray-300">{description}</p>}
+            {description && <p id={descriptionId} className="mb-6 text-gray-600 dark:text-gray-300">{description}</p>}
 
             {/* BUTTONS */}
             {buttons.length > 0 && (
@@ -88,6 +130,7 @@ export function AppModal({
           </motion.div>
         </motion.div>
       )}
-    </AnimatePresence>
+    </AnimatePresence>,
+    document.body,
   );
 }

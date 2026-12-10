@@ -5,6 +5,8 @@ import type { Cart } from "@/utils/cartApi";
 interface CartStore {
   cart: Cart | null;
   itemCount: number;
+  isWriting: boolean;
+  setWriting: (isWriting: boolean) => void;
 
   setCart: (cart: Cart | null) => void;
   updateItemQuantityLocal: (itemId: number, quantity: number) => void;
@@ -19,6 +21,8 @@ interface CartStore {
 const useCartStore = create<CartStore>((set, get) => ({
   cart: null,
   itemCount: 0,
+  isWriting: false,
+  setWriting: (isWriting) => set({ isWriting }),
 
   setCart: (cart) =>
     set({

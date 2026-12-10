@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AlertCircle, ArrowLeft, ArrowRight, MapPinHouse, ShoppingBag } from 'lucide-react';
 import { useNavigate } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
@@ -12,6 +12,7 @@ import { useLocalizedPath } from '@/hooks/useLocalizedPath';
 import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
 import { getCart, setCartDeliveryMethod } from '@/utils/cartApi';
+import { loadCartStock, validateCartStock } from '@/utils/cartInventory';
 import CheckoutStepper from '@/components/reusable-components/CheckoutStepper/CheckoutStepper';
 import { useCheckoutData } from '@/hooks/useCheckoutData';
 import { CheckoutAddressList } from './sections/CheckoutAddressList';
@@ -31,6 +32,8 @@ export default function CheckoutPage() {
   const { t } = useTranslation();
   const [isValidatingCart, setIsValidatingCart] = useState(true);
   const [applyingDeliveryMethodId, setApplyingDeliveryMethodId] = useState<number | null>(null);
+  const [checkingStock, setCheckingStock] = useState(false);
+  const checkingStockRef = useRef(false);
 
   const effectiveLangCode = currentLanguage || 'fa';
   const isRTL = dir === 'rtl';
@@ -53,6 +56,15 @@ export default function CheckoutPage() {
 
         if (!latestCart.items.length) {
           showWarningToast(t('cart.emptyCart') || 'Your cart is empty');
+          navigate(localizedPath('/cart'), { replace: true });
+          return;
+        }
+
+        const limits = await loadCartStock(latestCart.items, effectiveLangCode, queryClient);
+        if (!isMounted) return;
+        const validation = validateCartStock(latestCart.items, limits);
+        if (validation !== 'valid') {
+          showWarningToast(t(validation === 'conflict' ? 'stock.changed' : 'stock.unverified'));
           navigate(localizedPath('/cart'), { replace: true });
         }
       } catch (entryError) {
@@ -117,7 +129,7 @@ export default function CheckoutPage() {
   const continueDisabled = applyingDeliveryMethodId !== null || saving;
 
   const handleDeliveryMethodSelect = async (deliveryMethodId: number) => {
-    if (applyingDeliveryMethodId !== null) {
+    if (applyingDeliveryMethodId !== null || isValidatingCart || checkingStockRef.current) {
       return;
     }
 
@@ -160,20 +172,24 @@ export default function CheckoutPage() {
       return;
     }
 
-    const canContinue = await continueToPayment();
-    if (!canContinue) {
-      return;
-    }
-
+    checkingStockRef.current = true;
+    setCheckingStock(true);
     try {
-      let latestCart = await queryClient.fetchQuery({
-        queryKey: ['cart', effectiveLangCode, cartScope],
-        queryFn: () => getCart(effectiveLangCode),
-      });
+      if (!(await continueToPayment())) return;
+      let latestCart = await getCart(effectiveLangCode);
+      setCart(latestCart);
+      queryClient.setQueryData(['cart', effectiveLangCode, cartScope], latestCart);
 
       if (!latestCart.items.length) {
-        setCart(latestCart);
         showWarningToast(t('cart.emptyCart') || 'Your cart is empty');
+        navigate(localizedPath('/cart'));
+        return;
+      }
+
+      const limits = await loadCartStock(latestCart.items, effectiveLangCode, queryClient);
+      const validation = validateCartStock(latestCart.items, limits);
+      if (validation !== 'valid') {
+        showWarningToast(t(validation === 'conflict' ? 'stock.changed' : 'stock.unverified'));
         navigate(localizedPath('/cart'));
         return;
       }
@@ -191,6 +207,9 @@ export default function CheckoutPage() {
     } catch (error) {
       console.error('Failed to refresh cart before continuing to payment:', error);
       showErrorToast(t('common.retry') || 'Failed to refresh cart. Please try again.');
+    } finally {
+      checkingStockRef.current = false;
+      setCheckingStock(false);
     }
   };
 
@@ -308,7 +327,7 @@ export default function CheckoutPage() {
                   isRTL={isRTL}
                   t={t}
                   onContinue={handleContinue}
-                  continueDisabled={continueDisabled}
+                  continueDisabled={continueDisabled || checkingStock}
                 />
               </div>
             </div>
@@ -331,7 +350,7 @@ export default function CheckoutPage() {
             </div>
             <Button
               onClick={handleContinue}
-              disabled={continueDisabled}
+              disabled={continueDisabled || checkingStock}
               className="h-12 w-full gap-2 rounded-lg bg-first font-s-bold text-white hover:bg-first-600"
               size="lg"
             >

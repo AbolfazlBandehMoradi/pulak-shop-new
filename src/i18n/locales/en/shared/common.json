@@ -1,4 +1,32 @@
 {
+  "stock": {
+    "checking": "Checking stock…",
+    "unverified": "Stock could not be verified. Please retry.",
+    "cartUnverified": "Your cart could not be refreshed. Please retry.",
+    "cartWriteFailed": "The cart could not be updated. Please try again.",
+    "changed": "Stock has changed. Check the available quantity and try again.",
+    "available": "In stock",
+    "availableQuantity": "{{quantity}} available",
+    "unavailable": "Out of stock",
+    "insufficient": "Only {{quantity}} available",
+    "atLimit": "Stock limit reached ({{quantity}} available).",
+    "chooseOptions": "Choose each option to add this product.",
+    "invalidVariant": "This combination is unavailable. Select another option or retry.",
+    "priceUnverified": "The price could not be verified. Please retry.",
+    "sku": "SKU",
+    "increase": "Increase quantity",
+    "decrease": "Decrease quantity",
+    "remove": "Remove item",
+    "paymentUnverified": "Stock could not be verified. Press the payment button to try again.",
+    "paymentConflictTitle": "Cart stock has changed",
+    "paymentConflictDescription": "Some items are no longer available in the selected options or quantities. Return to your cart to review the affected items.",
+    "returnToCart": "Return to cart",
+    "cart": {
+      "unavailable": "Out of stock. Remove this item to continue.",
+      "insufficient": "Only {{quantity}} available. Reduce the quantity to continue.",
+      "unverified": "Stock could not be verified for this item."
+    }
+  },
   "common": {
     "loading": "Loading...",
     "error": "Error",

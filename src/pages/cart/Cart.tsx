@@ -9,16 +9,44 @@ import { useTranslation } from '@/i18n/useTranslation';
 import { useLocalizedNavigate } from '@/hooks/useLocalizedNavigate';
 import CheckoutStepper from '@/components/reusable-components/CheckoutStepper/CheckoutStepper';
 import { useLangStore } from '@/stores/languageStore';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import useCart from '@/hooks/cart/useCart';
+import { useCartActions } from '@/hooks/cart/useCartActions';
+import { cartQuantities, loadCartStock, stockKey, validateCartStock } from '@/utils/cartInventory';
 
 const Cart = () => {
   const navigate = useLocalizedNavigate();
   const { cart } = useCartStore();
+  const cartQuery = useCart();
+  const actions = useCartActions();
+  const client = useQueryClient();
   const { t } = useTranslation();
   const currentLanguage = useLangStore((s) => s.lang);
   const dir = useLangStore((s) => s.dir);
   const isRTL = dir === 'rtl';
   const effectiveLangCode = currentLanguage || 'fa';
   const showMobileContinueBar = Boolean(cart && cart.items.length > 0);
+  const items = cart?.items ?? [];
+  const stock = useQuery({
+    queryKey: ['cart-stock', effectiveLangCode, items.map((item) => [stockKey(item), item.productSlug])],
+    queryFn: () => loadCartStock(items, effectiveLangCode, client),
+    enabled: items.length > 0,
+  });
+  const limits = stock.data ?? new Map();
+  const quantities = cartQuantities(items);
+  const validation = validateCartStock(items, limits);
+  const checking = cartQuery.isPending || cartQuery.isFetching || (items.length > 0 && stock.isFetching);
+  const needsRetry = cartQuery.isError || (!checking &&
+    items.some((item) => limits.get(stockKey(item)) == null));
+  const checkoutDisabled = !items.length || checking || needsRetry || actions.isWriting || validation !== 'valid';
+
+  function handleCheckout() {
+    if (!checkoutDisabled && !useCartStore.getState().isWriting) navigate('/checkout');
+  }
+
+  function retryStock() {
+    void Promise.all([cartQuery.refetch(), ...(items.length ? [stock.refetch()] : [])]);
+  }
 
   return (
     <main className="page-container page-section">
@@ -51,8 +79,18 @@ const Cart = () => {
         </div>
       </div>
 
+      {checking && <p role="status" className="mb-4 text-sm first-text-color">{t('stock.checking')}</p>}
+      {needsRetry && (
+        <div role="status" className="mb-4 flex flex-wrap items-center gap-2 text-sm first-text-color">
+          <span>{t(cartQuery.isError ? 'stock.cartUnverified' : 'stock.unverified')}</span>
+          <Button variant="outline" size="sm" disabled={checking || actions.isWriting}
+            onClick={retryStock}>{t('common.retry')}</Button>
+        </div>
+      )}
+
       {!cart || cart.items.length === 0 ? (
         // Empty cart
+        cartQuery.isSuccess ? (
         <motion.div
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
@@ -79,6 +117,7 @@ const Cart = () => {
             </Button>
           </div>
         </motion.div>
+        ) : null
       ) : (
         // Cart with items
         <motion.div
@@ -95,7 +134,16 @@ const Cart = () => {
                 animate={{ opacity: 1, x: 0 }}
                 transition={{ delay: index * 0.1 }}
               >
-                <CartItem item={item} />
+                <CartItem
+                  item={item}
+                  limit={limits.get(stockKey(item)) ?? null}
+                  groupQuantity={quantities.get(stockKey(item)) ?? item.quantity}
+                  checking={checking}
+                  busy={actions.isWriting}
+                  canEditStock={cartQuery.isSuccess}
+                  onChange={(delta) => void actions.change(item, delta)}
+                  onRemove={() => void actions.remove(item)}
+                />
               </motion.div>
             ))}
           </div>
@@ -111,7 +159,8 @@ const Cart = () => {
               <CartSummary
                 cart={cart}
                 languageCode={effectiveLangCode}
-                onCheckout={() => navigate('/checkout')}
+                onCheckout={handleCheckout}
+                checkoutDisabled={checkoutDisabled}
               />
             </motion.div>
           </div>
@@ -137,7 +186,8 @@ const Cart = () => {
               </span>
             </div>
             <Button
-              onClick={() => navigate('/checkout')}
+              onClick={handleCheckout}
+              disabled={checkoutDisabled}
               className="w-full bg-first text-white hover:bg-first-600"
               size="lg"
             >

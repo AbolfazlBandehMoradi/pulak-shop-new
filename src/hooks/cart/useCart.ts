@@ -8,6 +8,7 @@ import { useAuth } from "@/context/AuthContext";
 function useCart() {
   const lang = useLangStore((s) => s.lang);
   const setCart = useCartStore((s) => s.setCart);
+  const isWriting = useCartStore((s) => s.isWriting);
   const { isAuthenticated, user, isLoading } = useAuth();
 
   const cartScope = isAuthenticated ? `user:${user?.id ?? "authenticated"}` : "guest";
@@ -22,16 +23,12 @@ function useCart() {
 
   return useQuery({
     queryKey: ["cart", lang, cartScope],
-    enabled: !isLoading,
-    queryFn: async () => {
-      try {
-        const cart = await getCart(lang);
-        setCart(cart);
-        return cart;
-      } catch {
-        setCart(null);
-        return null;
-      }
+    enabled: !isLoading && !isWriting,
+    retry: false,
+    queryFn: async ({ signal }) => {
+      const cart = await getCart(lang);
+      if (!signal.aborted) setCart(cart);
+      return cart;
     },
   });
 }

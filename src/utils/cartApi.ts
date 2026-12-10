@@ -1,4 +1,5 @@
 import { apiRequest, isTokenExpired } from './api';
+import type { ProductVariant } from './shopApi';
 
 const AUTH_TOKEN_KEY = 'auth_token';
 const CART_SESSION_KEY = 'cart_session_id';
@@ -21,6 +22,7 @@ export interface CartItem {
     title?: string;
   };
   variantName?: string;
+  variant?: Pick<ProductVariant, 'name' | 'image'> | null;
   variantAttributes: Array<{
     attributeCode: string;
     attributeName: string;

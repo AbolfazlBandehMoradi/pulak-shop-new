@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef, type ChangeEvent, type ReactNode } from 'react';
+import { useState, useEffect, useCallback, useRef, type ChangeEvent, type MouseEvent, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import { motion } from 'framer-motion';
@@ -49,6 +49,8 @@ import { localizeDigits } from '@/utils/numberFormat';
 import getImageUrl from '@/utils/getImageUrl';
 import type { MediaFile } from '@/utils/shopApi';
 import { cn } from '@/utils/cn';
+import { loadCartStock, validateCartStock } from '@/utils/cartInventory';
+import { AppModal } from '@/components/reusable-components/AppModal/AppModal';
 
 type PaymentMethod = 'online' | 'wallet' | 'cardToCard';
 
@@ -213,6 +215,9 @@ export default function PaymentPage() {
   const [receiptUploading, setReceiptUploading] = useState(false);
   const [paymentFormError, setPaymentFormError] = useState<string | null>(null);
   const [paying, setPaying] = useState(false);
+  const [stockConflict, setStockConflict] = useState(false);
+  const payButton = useRef<HTMLButtonElement | null>(null);
+  const paymentPending = useRef(false);
   const hasRedirectedToCartRef = useRef(false);
 
   const destinationCardNumber = normalizeCardDigits(cardToCardSettings?.cardToCardNumber ?? '');
@@ -318,10 +323,7 @@ export default function PaymentPage() {
 
   const refreshCartBeforePayment = useCallback(async (): Promise<Cart | null> => {
     try {
-      let latestCart = await queryClient.fetchQuery({
-        queryKey: ['cart', effectiveLangCode, cartScope],
-        queryFn: () => getCart(effectiveLangCode),
-      });
+      let latestCart = await getCart(effectiveLangCode);
       latestCart = await ensureDeliveryMethodOnCart(latestCart);
       setCartData(latestCart);
       setGlobalCart(latestCart);
@@ -332,6 +334,16 @@ export default function PaymentPage() {
         return null;
       }
 
+      const stock = await loadCartStock(latestCart.items, effectiveLangCode, queryClient);
+      const validation = validateCartStock(latestCart.items, stock);
+      if (validation === 'conflict') {
+        setStockConflict(true);
+        return null;
+      }
+      if (validation === 'unverified') {
+        showErrorToast(t('stock.paymentUnverified'));
+        return null;
+      }
       return latestCart;
     } catch (err) {
       console.error('Failed to refresh cart before payment:', err);
@@ -348,6 +360,7 @@ export default function PaymentPage() {
     redirectToCartBecauseEmpty,
     setGlobalCart,
     showErrorToast,
+    t,
   ]);
 
   // Load cart and wallet
@@ -526,9 +539,7 @@ export default function PaymentPage() {
     setPaymentFormError(null);
   };
 
-  const handlePay = async () => {
-    if (paying) return;
-
+  const submitPayment = async () => {
     if (paymentMethod === 'wallet') {
       // TODO: Wallet payment flow
       return;
@@ -545,7 +556,6 @@ export default function PaymentPage() {
       const latestCart = await refreshCartBeforePayment();
       if (!latestCart) return;
 
-      setPaying(true);
       try {
         const cardToCardPayload: CardToCardSubmitRequest = {};
         const trimmedTransactionReferenceId = transactionReferenceId.trim();
@@ -580,8 +590,6 @@ export default function PaymentPage() {
         const message = getApiErrorMessage(err, cardToCardSubmitErrorMessage);
         setPaymentFormError(message);
         showErrorToast(message);
-      } finally {
-        setPaying(false);
       }
       return;
     }
@@ -605,7 +613,6 @@ export default function PaymentPage() {
       }
       const selectedGateway = gateways.find((g) => g.id === gatewayId);
       const isZarinPal = selectedGateway?.providerName?.toLowerCase() === 'zarinpal';
-      setPaying(true);
       try {
         const res = isZarinPal
           ? await requestZarinPalPayment(effectiveLangCode, gatewayId ?? undefined)
@@ -618,9 +625,20 @@ export default function PaymentPage() {
       } catch (err) {
         console.error('Payment request failed:', err);
         showErrorToast(getApiErrorMessage(err, paymentRequestErrorMessage));
-      } finally {
-        setPaying(false);
       }
+    }
+  };
+
+  const handlePay = async (event: MouseEvent<HTMLButtonElement>) => {
+    if (paymentPending.current || stockConflict) return;
+    payButton.current = event.currentTarget;
+    paymentPending.current = true;
+    setPaying(true);
+    try {
+      await submitPayment();
+    } finally {
+      paymentPending.current = false;
+      setPaying(false);
     }
   };
 
@@ -1420,6 +1438,19 @@ export default function PaymentPage() {
           </div>
         </div>
       )}
+      <AppModal
+        isOpen={stockConflict}
+        onClose={() => setStockConflict(false)}
+        returnFocus={payButton.current}
+        icon={<AlertCircle aria-hidden="true" className="h-12 w-12 text-red-500" />}
+        title={t('stock.paymentConflictTitle')}
+        description={t('stock.paymentConflictDescription')}
+        buttons={[{
+          label: t('stock.returnToCart'),
+          onClick: () => navigate(localizedPath('/cart')),
+          className: 'bg-first text-white hover:bg-first-600',
+        }]}
+      />
     </main>
   );
 }

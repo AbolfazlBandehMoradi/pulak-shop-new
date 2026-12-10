@@ -1,44 +1,32 @@
-import { useState, useRef, useEffect } from 'react';
 import { motion } from 'framer-motion';
-import { ShoppingCart, Plus, Minus, Trash2, AlertCircle } from 'lucide-react';
+import { ShoppingCart, Plus, Minus, Trash2 } from 'lucide-react';
 import { Button as IconButton } from '@/components/ui/IconButton';
 import { Button } from '@/components/ui/Button';
 import { PriceDisplay } from '@/components/ui/PriceDisplay';
 import { useTranslation } from '@/i18n/useTranslation';
 import { toPersianNumbers } from '@/utils/numberFormat';
 import { cn } from '@/utils/cn';
-import useAddToCart from '@/hooks/cart/useAddToCart';
-import useRemoveCartItem from '@/hooks/cart/useRemoveCartItem';
-import useDebouncedCartUpdate from '@/hooks/cart/useDebouncedCartUpdate';
-import useCartStore from '@/stores/cartStore';
-import type { ProductDetail, ProductPrice, ProductInventory } from '@/utils/shopApi';
+import type { ProductDetail, ProductPrice } from '@/utils/shopApi';
 import { useLangStore } from '@/stores/languageStore';
 import { useLocalizedNavigate } from '@/hooks/useLocalizedNavigate';
 import RemainingTime from '@/components/ui/RemainingTime';
 import { resolveProductSaleOffer } from '@/utils/productOffer';
+import type { PurchaseControls } from './ProductPurchaseOptions';
 
 interface MobileStickyBarProps {
   product: ProductDetail | null;
-  cartItem: { id: number; quantity: number } | undefined;
+  purchase: PurchaseControls;
   currentPrice: ProductPrice | null;
-  currentInventory: ProductInventory | null;
-  isInStock: boolean;
   languageCode?: string;
-  showAnimationOnAdd: (arg: boolean) => void;
   selectedVariant: number | null;
-  setSelectedVariant: (variantId: number | null) => void;
 }
 
 export function MobileStickyBar({
   product,
-  cartItem,
+  purchase,
   currentPrice,
-  currentInventory,
-  isInStock,
   languageCode,
-  showAnimationOnAdd,
   selectedVariant,
-  setSelectedVariant,
 }: MobileStickyBarProps) {
   const { t } = useTranslation();
   const navigate = useLocalizedNavigate();
@@ -46,75 +34,16 @@ export function MobileStickyBar({
   const isRTL = dir === 'rtl';
   const isPersian = languageCode === 'fa';
 
-  const [localQuantity, setLocalQuantity] = useState(cartItem?.quantity || 1);
-  const serverQuantityRef = useRef<number | null>(null);
-  const { updateItemQuantityLocal } = useCartStore();
-
-  const addToCart = useAddToCart({ onSuccess: () => showAnimationOnAdd(true) });
-  const { updateCartDebounced, isPending } = useDebouncedCartUpdate();
-  const removeCartItem = useRemoveCartItem();
-  const activeVariants = product?.variants?.filter((variant) => variant.isActive) ?? [];
-  const hasSelectableVariants = activeVariants.length > 0;
-  const isVariantMissing = hasSelectableVariants && selectedVariant === null;
-  const maxAvailableQuantity = currentInventory?.allowBackorders
-    ? Number.POSITIVE_INFINITY
-    : Math.max(currentInventory?.availableQuantity ?? Number.POSITIVE_INFINITY, 0);
-  const canIncreaseQuantity = cartItem ? localQuantity < maxAvailableQuantity : false;
-  const hasLowStockWarning = Boolean(
-    currentInventory &&
-    currentInventory.availableQuantity <= 5 &&
-    currentInventory.availableQuantity > 0,
-  );
+  const { cartItem, busy, canIncrease, options, availability } = purchase;
+  const localQuantity = cartItem?.quantity;
   const saleOffer = resolveProductSaleOffer({
-    product,
+    product: selectedVariant === null ? product : null,
     currentPrice,
     selectedVariant,
     languageCode,
   });
   const saleEndDate = saleOffer.saleEndDate;
   const showSalePrice = saleOffer.showSalePrice;
-
-  useEffect(() => {
-    if (cartItem) {
-      setLocalQuantity(cartItem.quantity);
-      serverQuantityRef.current = cartItem.quantity;
-    }
-  }, [cartItem?.id, cartItem?.quantity]);
-
-  const handleQuantityUpdate = (nextQuantity: number) => {
-    if (!cartItem) return;
-    const safeQuantity = Math.max(1, Math.min(nextQuantity, maxAvailableQuantity));
-
-    updateItemQuantityLocal(cartItem.id, safeQuantity);
-    updateCartDebounced(cartItem.id, safeQuantity, () => {
-      const fallbackQuantity = serverQuantityRef.current ?? 1;
-      setLocalQuantity(fallbackQuantity);
-      updateItemQuantityLocal(cartItem.id, fallbackQuantity);
-    });
-  };
-
-  const handleDecrease = () => {
-    if (!cartItem || isPending) return;
-
-    setLocalQuantity((previousQuantity) => {
-      const nextQuantity = Math.max(previousQuantity - 1, 1);
-      handleQuantityUpdate(nextQuantity);
-      return nextQuantity;
-    });
-  };
-
-  const handleIncrease = () => {
-    if (!cartItem || isPending) return;
-
-    setLocalQuantity((previousQuantity) => {
-      if (previousQuantity >= maxAvailableQuantity) {
-        return previousQuantity;
-      }
-      const nextQuantity = previousQuantity + 1;
-      handleQuantityUpdate(nextQuantity);
-      return nextQuantity;
-    });
-  };
 
   return (
     <motion.div
@@ -125,49 +54,11 @@ export function MobileStickyBar({
       transition={{ type: 'spring', damping: 25, stiffness: 200 }}
     >
       <div className="mx-auto flex w-full max-w-3xl flex-col gap-3">
-        {/* Variant Selector for Mobile */}
-        {product && product.variants && activeVariants.length > 0 && (
-          <div className="flex gap-2 overflow-x-auto pb-1">
-            {activeVariants.map((variant) => (
-              <Button
-                key={variant.id}
-                size="sm"
-                variant={selectedVariant === variant.id ? 'primary' : 'outline'}
-                onClick={() => setSelectedVariant(variant.id)}
-                className="shrink-0 rounded-xl px-3 text-xs"
-              >
-                {variant.name}
-              </Button>
-            ))}
-          </div>
-        )}
-        {isVariantMissing && (
-          <p className="rounded-xl bg-orange-100 px-3 py-2 text-xs text-orange-600 dark:bg-orange-900/25 dark:text-orange-300">
-            {t('product.selectVariant') || 'Select Variant'}
-          </p>
-        )}
-
+        {options}
         <div className="rounded-2xl border border-first/10 bg-first/5 p-3">
-          {hasLowStockWarning && currentInventory && (
-            <div className="mb-2 flex items-center gap-2 rounded-xl bg-orange-100 p-2 text-sm text-orange-700 dark:bg-orange-900/20 dark:text-orange-300">
-              <AlertCircle className="h-4 w-4" />
-              {t('product.lowStock') || 'Only'}{' '}
-              {isPersian
-                ? toPersianNumbers(currentInventory.availableQuantity)
-                : currentInventory.availableQuantity}{' '}
-              {t('product.itemsLeft') || 'items left'}
-            </div>
-          )}
-
-          {!isInStock && (
-            <div className="mb-2 rounded-xl bg-red-100 p-2 text-sm text-red-600 dark:bg-red-900/20 dark:text-red-300">
-              {t('product.outOfStock') || 'This product is out of stock'}
-            </div>
-          )}
-
-          {/* Price + Add to Cart / Quantity Control */}
-          {currentPrice && (
-            <div className="flex flex-col gap-3">
+          {availability}
+          <div className="flex flex-col gap-3">
+            {currentPrice && (
               <div className={cn('flex flex-col', isRTL && 'items-end')}>
                 {showSalePrice && saleOffer.salePrice && saleOffer.regularPrice ? (
                   <>
@@ -188,20 +79,21 @@ export function MobileStickyBar({
                       <PriceDisplay amount={saleOffer.regularPrice} languageCode={languageCode} />
                     </span>
                     <span className="text-lg font-s-sbold first-text-color">
-                      <PriceDisplay amount={saleOffer.salePrice} languageCode={languageCode} />
+                      <PriceDisplay amount={selectedVariant === null ? saleOffer.salePrice : currentPrice.displayPrice} languageCode={languageCode} />
                     </span>
                     {saleEndDate && (
                       <div className="mt-2 w-full max-w-xs">
-                        <RemainingTime expireDate={saleEndDate} compact />
+                        <RemainingTime expireDate={saleEndDate} />
                       </div>
                     )}
                   </>
                 ) : (
                   <span className="text-lg font-s-sbold first-text-color">
-                    <PriceDisplay amount={currentPrice.price} languageCode={languageCode} />
+                    <PriceDisplay amount={selectedVariant === null ? currentPrice.price : currentPrice.displayPrice} languageCode={languageCode} />
                   </span>
                 )}
               </div>
+            )}
 
               {/* Quantity / Add-to-Cart */}
               {cartItem ? (
@@ -211,8 +103,9 @@ export function MobileStickyBar({
                       <IconButton
                         variant="ghost"
                         size="icon"
-                        onClick={() => removeCartItem.mutate(cartItem.id)}
-                        disabled={removeCartItem.isPending || isPending}
+                        onClick={purchase.remove}
+                        aria-label={t('stock.remove')}
+                        disabled={busy}
                         className="first-text-color-red"
                       >
                         <Trash2 className="h-4 w-4" />
@@ -221,22 +114,24 @@ export function MobileStickyBar({
                       <IconButton
                         variant="ghost"
                         size="icon"
-                        onClick={handleDecrease}
-                        disabled={isPending}
+                        onClick={purchase.decrease}
+                        aria-label={t('stock.decrease')}
+                        disabled={busy}
                       >
                         <Minus className="h-4 w-4" />
                       </IconButton>
                     )}
 
                     <span className="flex-1 px-3 text-center font-s-sbold first-text-color">
-                      {isPersian ? toPersianNumbers(localQuantity) : localQuantity}
+                      {isPersian ? toPersianNumbers(cartItem.quantity) : cartItem.quantity}
                     </span>
 
                     <IconButton
                       variant="ghost"
                       size="icon"
-                      onClick={handleIncrease}
-                      disabled={isPending || !canIncreaseQuantity}
+                      onClick={purchase.increase}
+                      aria-label={t('stock.increase')}
+                      disabled={!canIncrease}
                     >
                       <Plus className="h-4 w-4" />
                     </IconButton>
@@ -255,23 +150,14 @@ export function MobileStickyBar({
                 <Button
                   size="md"
                   className="w-full bg-secound text-white hover:bg-secound-600"
-                  disabled={!isInStock || isVariantMissing || addToCart.isPending}
-                  onClick={() =>
-                    addToCart.mutate({
-                      productId: product!.id,
-                      variantId: selectedVariant ?? undefined,
-                      quantity: 1,
-                    })
-                  }
+                  disabled={!canIncrease}
+                  onClick={purchase.add}
                 >
                   <ShoppingCart className={cn('h-5 w-5', isRTL ? 'ml-2' : 'mr-2')} />
-                  {isVariantMissing
-                    ? t('product.selectVariant') || 'Select Variant'
-                    : t('product.addToCart') || 'Add to Cart'}
+                  {t('product.addToCart') || 'Add to Cart'}
                 </Button>
               )}
-            </div>
-          )}
+          </div>
         </div>
       </div>
     </motion.div>

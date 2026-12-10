@@ -1,13 +1,12 @@
 import { useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
-import { Trash2, Plus, Minus, Shield, Store } from 'lucide-react';
+import { AlertCircle, Trash2, Plus, Minus, Shield, Store } from 'lucide-react';
 import { Button } from '@/components/ui/IconButton';
 import { PriceDisplay } from '@/components/ui/PriceDisplay';
-import { toPersianNumbers } from '@/utils/numberFormat';
+import { localizeDigits, toPersianNumbers } from '@/utils/numberFormat';
 import { useTranslation } from '@/i18n/useTranslation';
 import type { CartItem as CartItemType } from '@/utils/cartApi';
-import useUpdateCartItem from '@/hooks/cart/useUpdateCartItem';
-import useRemoveCartItem from '@/hooks/cart/useRemoveCartItem';
+import { stockIssue, type StockLimit } from '@/utils/cartInventory';
 import getImageUrl from '@/utils/getImageUrl';
 import { useLangStore } from '@/stores/languageStore';
 import { useLocalizedPath } from '@/hooks/useLocalizedPath';
@@ -17,11 +16,15 @@ import { AppModal } from '@/components/reusable-components/AppModal/AppModal';
 
 interface CartItemProps {
   item: CartItemType;
+  limit: StockLimit;
+  groupQuantity: number;
+  checking: boolean;
+  busy: boolean;
+  canEditStock: boolean;
+  onChange: (delta: -1 | 1) => void;
+  onRemove: () => void;
 }
-export function CartItem({ item }: CartItemProps) {
-  const updateCartItem = useUpdateCartItem();
-  const removeCartItem = useRemoveCartItem();
-  const isMutating = updateCartItem.isPending || removeCartItem.isPending;
+export function CartItem({ item, limit, groupQuantity, checking, busy, canEditStock, onChange, onRemove }: CartItemProps) {
   const currentLanguage = useLangStore((s) => s.lang);
   const dir = useLangStore((s) => s.dir);
   const localizedPath = useLocalizedPath();
@@ -29,20 +32,20 @@ export function CartItem({ item }: CartItemProps) {
   const isRTL = dir === 'rtl';
   const languageCode = currentLanguage || 'fa';
   const isPersian = languageCode === 'fa';
-  const imageUrl = getImageUrl(item.productImage?.thumbnailPath || item.productImage?.filePath);
+  const image = item.variant?.image ?? item.productImage;
+  const imageUrl = getImageUrl(image?.thumbnailPath || image?.filePath);
+  const variantName = item.variantName || item.variant?.name;
   const [openConfirm, setOpenConfirm] = useState(false);
   const navigate = useNavigate();
-  const maxAvailableQuantity = item.stock?.allowBackorders
-    ? Number.POSITIVE_INFINITY
-    : Math.max(item.stock?.availableQuantity ?? Number.POSITIVE_INFINITY, 0);
-  const hasReachedStockLimit = item.quantity >= maxAvailableQuantity;
-  const canIncreaseQuantity = !isMutating && !hasReachedStockLimit;
+  const issue = checking && limit === null ? null : stockIssue(limit, groupQuantity);
+  const canIncreaseQuantity = !busy && !checking && canEditStock && !stockIssue(limit, groupQuantity + 1);
+  const atLimit = !issue && limit != null && groupQuantity === limit;
   const productDetailsPath = localizedPath(`/products/${item.productSlug}`);
 
   const handleIncrease = () => {
     if (!canIncreaseQuantity) return;
 
-    updateCartItem.mutate({ itemId: item.id, quantity: item.quantity + 1 });
+    onChange(1);
   };
   const openProductDetailsConfirm = () => {
     setOpenConfirm(true);
@@ -56,7 +59,8 @@ export function CartItem({ item }: CartItemProps) {
   return (
     <>
       <motion.div
-        className="flex w-full items-center justify-between flex-wrap relative  bg-color-for-layer-on-body p-4 rounded-2xl"
+        className={cn('flex w-full items-center justify-between flex-wrap relative bg-color-for-layer-on-body p-4 rounded-2xl',
+          issue && 'ring-1 ring-red-500 bg-red-50 dark:bg-red-900/20')}
         initial={{ opacity: 0, y: 20 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.3 }}
@@ -85,7 +89,7 @@ export function CartItem({ item }: CartItemProps) {
             className=" font-s-medium   first-text-color text-start"
             aria-haspopup="dialog"
           >
-            {item.productName} {item.variantName && ` - ${item.variantName}`}
+            {item.productName} {variantName && ` - ${variantName}`}
           </button>
           <div className={`flex flex-col gap-2 ${isRTL ? 'items-start' : 'items-end'}`}>
             {isRTL ? (
@@ -247,10 +251,9 @@ export function CartItem({ item }: CartItemProps) {
                 <Button
                   variant="ghost"
                   size="icon"
-                  onClick={() => {
-                    removeCartItem.mutate(item.id);
-                  }}
-                  disabled={isMutating}
+                  onClick={onRemove}
+                  aria-label={t('stock.remove')}
+                  disabled={busy}
                   className="text-white w-full"
                 >
                   <Trash2 className="h-4 w-4" />
@@ -262,10 +265,9 @@ export function CartItem({ item }: CartItemProps) {
                   variant="ghost"
                   size="icon"
                   className="w-full text-white"
-                  onClick={() =>
-                    updateCartItem.mutate({ itemId: item.id, quantity: item.quantity - 1 })
-                  }
-                  disabled={isMutating}
+                  onClick={() => onChange(-1)}
+                  aria-label={t('stock.decrease')}
+                  disabled={busy}
                 >
                   <Minus className="h-4 w-4" />
                 </Button>
@@ -281,7 +283,8 @@ export function CartItem({ item }: CartItemProps) {
                 variant="ghost"
                 className="w-full text-white"
                 size="icon"
-                    onClick={handleIncrease}
+                onClick={handleIncrease}
+                aria-label={t('stock.increase')}
                 disabled={!canIncreaseQuantity}
               >
                 <Plus className="h-4 w-4" />
@@ -289,10 +292,18 @@ export function CartItem({ item }: CartItemProps) {
             </div>
           </div>
         </div>
-        {hasReachedStockLimit && (
-          <span className="text-xs w-full flex justify-center mt-2 first-text-color-red">
-            {t('cart.maximum') || 'Maximum'} {isPersian ? toPersianNumbers(item.quantity) : item.quantity}
-          </span>
+        {(issue || atLimit) && (
+          <div role="status" className="mt-3 flex w-full flex-wrap items-center gap-2 text-xs first-text-color-red">
+            <AlertCircle aria-hidden="true" className="h-4 w-4 shrink-0" />
+            <span>{t(issue ? `stock.cart.${issue}` : 'stock.atLimit', {
+              quantity: limit == null ? '' : localizeDigits(limit, languageCode),
+            })}</span>
+            {issue && item.quantity > 1 && (
+              <button type="button" className="font-s-bold underline" onClick={onRemove} disabled={busy}>
+                {t('stock.remove')}
+              </button>
+            )}
+          </div>
         )}
       </motion.div>
       <AppModal
